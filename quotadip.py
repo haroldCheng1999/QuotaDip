@@ -296,6 +296,54 @@ def preview_project(base, cwd=None, now=None, cfg=None):
     return "\n".join(lines)
 
 
+def role_report(base, cwd=None, ticket=None, role=None, now=None):
+    """List the selected Pro checkpoint or read one uniquely identified excerpt."""
+    base = Path(base)
+    project = Path(cwd or os.getcwd()).resolve()
+    cfg = guard.settings(base)
+    if (
+        base.is_symlink()
+        or not cfg
+        or cfg["mode"] != "pro"
+        or guard.disabled(base, project)
+    ):
+        raise ValueError("Requires Pro and an included project with valid settings.")
+    candidates = guard.find_candidates(
+        base / "projects" / guard.key(str(project)),
+        None,
+        time.time() if now is None else now,
+        cfg,
+    )
+    if ticket is not None:
+        candidates = [c for c in candidates if guard.ticket(c) == ticket.lower()]
+    if not candidates:
+        raise ValueError(
+            "No current checkpoint. Check the directory, expiry or ticket."
+        )
+    if len(candidates) != 1:
+        if ticket is not None:
+            raise ValueError("Ambiguous ticket.")
+        raise ValueError(
+            "Choose --ticket from the current checkpoints:\n"
+            + "\n".join(
+                guard.ticket(c) + "  " + str(_format_ts(c["at"])) for c in candidates
+            )
+        )
+    chosen = candidates[0]
+    records = guard.roster(chosen["snapshot"], chosen["path"].parent)
+    if role is not None:
+        matches = [v for k, v in records.items() if role.lower() in (k, k[:10])]
+        if len(matches) != 1:
+            raise ValueError(
+                "Unknown or ambiguous role. List roles and use the full ID."
+            )
+        return ("[shortened] " if matches[0]["cut"] else "") + matches[0]["note"]
+    lines = [f"Checkpoint {guard.ticket(chosen)} · {len(records)} workers"]
+    for ident, v in records.items():
+        lines.append(ident + "  " + _normalize_single_line(v["note"], 80))
+    return "\n".join(lines)
+
+
 def _is_strictly_inside(path, root):
     try:
         resolved = path.resolve()
@@ -1196,6 +1244,7 @@ def main(argv=None):
             "report",
             "remove",
             "preview",
+            "roles",
             "purge",
             "doctor",
             "exclude",
@@ -1207,6 +1256,8 @@ def main(argv=None):
     parser.add_argument("--days", type=int, default=7)
     parser.add_argument("--thread")
     parser.add_argument("--cwd")
+    parser.add_argument("--ticket")
+    parser.add_argument("--role")
     parser.add_argument("--older-than", type=int, dest="older_than")
     parser.add_argument("--yes", action="store_true")
     opts = parser.parse_args(argv)
@@ -1253,6 +1304,12 @@ def main(argv=None):
         return 0
     if opts.action == "pauses":
         print(recent_pauses(base, opts.cwd))
+        return 0
+    if opts.action == "roles":
+        try:
+            print(role_report(base, opts.cwd, opts.ticket, opts.role))
+        except ValueError as err:
+            parser.error(str(err))
         return 0
     if opts.action == "preview":
         print(preview_project(base, cwd=opts.cwd))

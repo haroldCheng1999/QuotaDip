@@ -4,7 +4,7 @@
 
 QuotaDip helps you pick up a long Codex task after a break. Inspect cache reuse, save a handoff, or pause a large submission before it reaches the model.
 
-**v0.6.0 Beta** · Tested on macOS · Python 3.9+ · No third-party Python packages
+**v0.7.0 Beta** · Tested on macOS · Python 3.9+ · No third-party Python packages
 
 ## Get started
 
@@ -45,6 +45,19 @@ After **60 minutes** of inactivity, QuotaDip pauses a submission if the previous
 3. **To keep the full history**, resend your request in the original chat with the prefix `Continue in place, `. This accepts the risk for that submission.
 
 If no usable excerpt exists, use a manual handoff or continue in place. For warnings without pausing, set `"pause": 0` in your existing QuotaDip settings file. Some notices and the optional macOS launcher menu are in Chinese.
+
+## Resume a Swarm task in Pro
+
+Use the same resume phrase as above. Pro keeps the latest usable reply per worker ID, including earlier turns in the same task. Updating one worker leaves the others in place. Start an unrelated job in a new chat or prefix it with `New task`. A replacement worker with a new ID can appear alongside the earlier one.
+
+The model receives a bounded digest. The notice flags omitted or shortened reports. Review local copies from the QuotaDip directory if needed.
+
+```sh
+python3 quotadip.py roles --cwd "/path/to/project"
+python3 quotadip.py roles --cwd "/path/to/project" --ticket TICKET --role ID
+```
+
+Use a current 12-character ticket when more than one checkpoint is available. List again after the task changes. Worker excerpts are limited to 4,096 characters each on disk. For critical decisions, use labelled lines such as `Constraint:`, `Decision:` and `Next:` and save an explicit handoff. Always verify files and tests. The plugin cannot restore a running worker, unsaved changes or an unreported result.
 
 ## Privacy and limits
 

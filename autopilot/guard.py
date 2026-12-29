@@ -17,7 +17,7 @@ def key(value):
     return hashlib.sha256(value.encode()).hexdigest()[:24]
 
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 
 def read(path):
@@ -124,7 +124,11 @@ def excerpt(text, size=1600):
         return ""
     if len(text) <= size:
         return text
-    return text[: size // 2] + "\n[…]\n" + text[-size // 2 :]
+    gap = "\n[…]\n"
+    if size <= len(gap) + 1:
+        return text[:size]
+    half = (size - len(gap)) // 2
+    return text[: size - len(gap) - half] + gap + text[-half:]
 
 
 def _is_num(value):
@@ -301,22 +305,221 @@ def revision(item):
     return key(json.dumps(item, sort_keys=True, ensure_ascii=False))
 
 
-def role_entries(folder, start, end):
-    matches = []
+# Keep per-worker data on disk. Only a bounded digest is attached to the next prompt.
+DETAIL_LIMIT = 4096
+CONTEXT_BYTES = 7600
+MARKED = re.compile(
+    r"(?im)(?:^|\n)\s*(?:[-*># ]|\d+\.)*"
+    r"(decision|constraint|requirement|goal|next(?: step)?|todo|evidence|files?|tests?|"
+    r"决策|决定|关键决策|约束|要求|目标|下一步|待办|证据|文件|测试)\**\s*[:：—-]\s*([^\n]+)"
+)
+
+
+def facts(text):
+    clean = redact(text) if isinstance(text, str) else ""
+    found = {}
+    for match in MARKED.finditer(clean):
+        value = excerpt(match[2], 260)
+        if value:
+            label = match[1].lower()
+            prior = found.get(label)
+            found[label] = excerpt(prior + " | " + value, 260) if prior else value
+    return found
+
+
+def clipped(text, size):
+    if not isinstance(text, str):
+        return ""
+    clean = redact(text.strip())
+    if len(clean) <= size or size < 120:
+        return excerpt(clean, size)
+    focus = "\n".join(f"{k}: {v}" for k, v in facts(clean).items())
+    if not focus:
+        # Sample the middle as well as the ends for unlabelled prose.
+        center = len(clean) // 2
+        radius = size // 8
+        focus = clean[center - radius : center + radius]
+    mid = excerpt(focus, size // 2)
+    if not mid:
+        return excerpt(clean, size)
+    edges = excerpt(clean, size - len(mid) - 6)
+    return (
+        edges.replace("\n[…]\n", "\n[…]\n" + mid + "\n[…]\n", 1)
+        if "\n[…]\n" in edges
+        else mid
+    )
+
+
+def ordered(records):
+    return dict(
+        sorted(records.items(), key=lambda kv: (kv[1]["at"], kv[0]), reverse=True)
+    )
+
+
+def clean_workers(value):
+    result = {}
+    for ident, rec in value.items() if isinstance(value, dict) else []:
+        if not re.fullmatch("[a-f0-9]{24}", str(ident)) or not isinstance(rec, dict):
+            continue
+        note = excerpt(rec.get("note"), DETAIL_LIMIT)
+        if note and _is_num(rec.get("at")):
+            result[ident] = dict(at=rec["at"], note=note, cut=bool(rec.get("cut")))
+    return ordered(result)
+
+
+def role_records(folder, start, end):
+    result = {}
     for f in folder.glob("role-*.json"):
         rec = read(f)
         stamp = rec.get("at")
         if _is_num(stamp) and start <= stamp <= end:
-            note = excerpt(rec.get("note"), 600)
-            if note:
-                matches.append((stamp, f.name, note))
-    return [note for _, _, note in sorted(matches, reverse=True)[:4]]
+            ident = f.stem[5:]
+            result[ident if re.fullmatch("[a-f0-9]{24}", ident) else key(ident)] = rec
+    return clean_workers(result)
+
+
+def roster(item, folder=None):
+    if "workers" in item:
+        return clean_workers(item.get("workers"))
+    # Historical snapshots may have four excerpts and additional files. Only
+    # accept files provably inside this turn. Never scan earlier task ranges.
+    stamp = item.get("at")
+    if not _is_num(stamp):
+        return {}
+    start = item.get("start")
+    known = (
+        role_records(folder, start if _is_num(start) else stamp, stamp)
+        if folder
+        else {}
+    )
+    notes = {r["note"] for r in known.values()}
+    legacy = item.get("roles")
+    if isinstance(legacy, list):
+        for i, value in enumerate(legacy):
+            note = excerpt(value, DETAIL_LIMIT)
+            if note and note not in notes:
+                known[key(f"legacy:{i}:{note}")] = dict(at=stamp, note=note, cut=True)
+    # An upgrade may follow an incremental update. Require proof of adjacent,
+    # complete turns and an explicit unchanged task in the legacy metrics.
+    if folder and _is_num(start) and _is_num(item.get("turns")):
+        metrics = read(folder / "metrics.json")
+        prev = read(folder / "previous.json")
+        if (
+            metrics.get("version") == "0.6.0"
+            and metrics.get("new_task") is False
+            and metrics.get("started") == start
+            and metrics.get("completed") == stamp
+            and metrics.get("turns") == item["turns"]
+            and not item.get("partial")
+            and prev.get("turns") == item["turns"] - 1
+            and prev.get("from_id") == item.get("from_id")
+            and not prev.get("partial")
+            and _is_num(prev.get("start"))
+            and _is_num(prev.get("at"))
+            and prev["start"] <= prev["at"] < start
+            and start - prev["at"] <= 7 * 86400
+        ):
+            known = merge_workers(
+                role_records(folder, prev["start"], prev["at"]), known
+            )
+    return ordered(known)
+
+
+def merge_workers(old, new):
+    merged = dict(old)
+    for name, r in new.items():
+        if name not in merged or r["at"] >= merged[name]["at"]:
+            merged[name] = r
+    return ordered(merged)
+
+
+def collect(folder, state, now, pro):
+    if not pro:
+        return {}
+    prev = read(folder / "snapshot.json")
+    carry = read(folder / "carry.json")
+    start = state.get("started", now)
+    if not _is_num(start):
+        start = now
+    prior = {}
+    if not state.get("new_task"):
+        if carry.get("source") and carry.get("source") == state.get("from_revision"):
+            prior = clean_workers(carry.get("workers"))
+        boundary = state.get("task_since", 0)
+        if _is_num(prev.get("at")) and prev["at"] >= boundary:
+            prior = merge_workers(prior, roster(prev, folder))
+        pending = read(folder / "pending-roles.json")
+        if (
+            _is_num(pending.get("at"))
+            and pending["at"] >= boundary
+            and pending["at"] > prev.get("at", 0)
+        ):
+            prior = merge_workers(prior, roster(pending))
+    return merge_workers(prior, role_records(folder, start, now))
+
+
+def highlights(item):
+    return (
+        {
+            k: excerpt(v, 260)
+            for k, v in (item.get("facts") or {}).items()
+            if isinstance(k, str) and len(k) <= 32 and excerpt(v, 260)
+        }
+        if isinstance(item.get("facts"), dict)
+        else {}
+    )
+
+
+def summary(item):
+    note = excerpt(item.get("note"))
+    extra = [f"{k}: {v}" for k, v in highlights(item).items() if v not in note]
+    return note + (
+        "\nEarlier task notes (verify): " + excerpt(" | ".join(extra), 800)
+        if extra
+        else ""
+    )
+
+
+def digest(item, folder, mode):
+    # Measure the actual JSON payload in UTF-8, including escaping.
+    workers = roster(item, folder) if mode == "pro" else {}
+
+    def encode(data):
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+    head = summary(item) if mode == "pro" else excerpt(item["note"])
+    for size in (1600, 900, 450, 200, 80):
+        if len(encode(head).encode()) <= 2800:
+            break
+        head = clipped(head, size)
+    if item.get("partial"):
+        head = "Incomplete checkpoint. Verify pending work.\n" + head
+    if not workers:
+        return encode([head]), 0, 0, 0
+    limit = CONTEXT_BYTES - 300
+    for width in (600, 440, 320, 220, 140, 90, 60):
+        parts = []
+        short = 0
+        used = len(encode(head).encode()) + 10
+        for ident, r in workers.items():
+            text = clipped(r["note"], width)
+            part = ident[:10] + " " + text
+            cost = len(encode(part).encode()) + 1
+            if used + cost > limit:
+                break
+            used += cost
+            short += int(r["cut"] or len(text) < len(r["note"]))
+            parts.append(part)
+        if len(parts) == len(workers):
+            break
+    total = len(workers)
+    return encode([head] + parts), len(parts), total, short
 
 
 def qualifies(item, cfg):
     if "turns" not in item and "max_input" not in item:
         return True
-    if item.get("from_id") or item.get("roles"):
+    if item.get("from_id") or item.get("roles") or item.get("workers"):
         return True
     turns = item.get("turns") if _is_num(item.get("turns")) else 0
     max_input = item.get("max_input") if _is_num(item.get("max_input")) else 0
@@ -342,16 +545,17 @@ def find_candidates(project, folder, now, cfg):
             continue
         if "roles" in item and not isinstance(item["roles"], list):
             continue
-        if "roles" not in item and _is_num(item.get("start")):
-            item["roles"] = role_entries(f.parent, item["start"], at)
         if cfg.get("mode") == "pro":
+            workers = roster(item, f.parent)
             pending = read(f.parent / "pending-roles.json")
-            if (
-                _is_num(pending.get("at"))
-                and pending["at"] > at
-                and pending.get("roles")
-            ):
-                item.update(roles=pending["roles"], partial=True)
+            if _is_num(pending.get("at")) and at < pending["at"] <= now:
+                extra = roster(pending)
+                if extra:
+                    item.update(partial=True, at=pending["at"])
+                    at = pending["at"]
+                    workers = merge_workers(workers, extra)
+            if workers:
+                item["workers"] = workers
         if not qualifies(item, cfg):
             continue
         items.append(
@@ -409,19 +613,10 @@ def build_notes(candidate, mode, cfg):
     main = excerpt(item["note"])
     if not main:
         return []
-    notes = [main]
+    notes = [summary(item) if mode == "pro" else main]
     if mode == "pro":
-        roles = item.get("roles")
-        if roles is None and _is_num(item.get("at")):
-            start = item.get("start")
-            roles = role_entries(
-                candidate["path"].parent,
-                start if _is_num(start) else item["at"],
-                item["at"],
-            )
-        if isinstance(roles, list):
-            notes.extend(excerpt(v, 600) for v in roles[:4])
-    return [n for n in notes if n]
+        notes.extend(r["note"] for r in roster(item, candidate["path"].parent).values())
+    return notes
 
 
 @contextmanager
@@ -439,28 +634,33 @@ def session_lock(folder):
 
 
 def attach(chosen, state, out, mode, cfg):
-    notes = build_notes(chosen, mode, cfg)
-    if not notes:
+    item = chosen["snapshot"]
+    if not excerpt(item.get("note")):
         return False
     state.update(from_id=chosen["id"], from_revision=chosen["revision"])
-    if mode == "pro" and len(notes) > 1:
-        state["inherit_roles"] = True
-    if chosen["snapshot"].get("partial"):
-        notes.insert(
-            0, "Incomplete checkpoint. Final reply unavailable. Verify pending work."
-        )
+    context, sent, total, short = digest(item, chosen["path"].parent, mode)
     guidance = ""
-    if mode == "pro" and state.get("inherit_roles"):
-        guidance = (
-            "The checkpoint includes completed worker reports. Verify constraints and preserve role coverage. "
-            "For authorized outstanding parallel work prefer fresh independent workers with only relevant evidence. "
-            "Do not restart completed work or wake old workers by default. Check original files for gaps.\n"
+    if mode == "pro":
+        workers = roster(item, chosen["path"].parent)
+        state["_carry"] = dict(
+            source=chosen["revision"], workers=workers, facts=highlights(item)
         )
+        if total:
+            guidance = (
+                f"Worker excerpts included: {sent}/{total}. Check role coverage, original files and current user constraints. "
+                "For authorized parallel work use fresh independent workers with relevant evidence only. "
+                "Do not redo completed work. "
+            )
+            guidance += f"Snapshot {ticket(chosen)}. "
+            if sent < total or short:
+                state["_coverage"] = (
+                    f"角色摘录 {sent}/{total}，其中 {short} 份已缩短。可用 roles 查看本地记录"
+                )
+                guidance += f"Some reports are omitted or shortened. In the QuotaDip checkout list local excerpts with python3 quotadip.py roles --ticket {ticket(chosen)} --cwd PROJECT and add --role ID for detail. "
+            guidance += "\n"
     out["hookSpecificOutput"] = dict(
         hookEventName="UserPromptSubmit",
-        additionalContext=RESUME_PREAMBLE
-        + guidance
-        + json.dumps(notes, ensure_ascii=False),
+        additionalContext=RESUME_PREAMBLE + guidance + context,
     )
     return True
 
@@ -515,7 +715,18 @@ def child_sizes(d, folder, home, now, days):
     if source.is_symlink() or root not in source.resolve().parents:
         return []
     known = set()
+    snapshot = read(folder / "snapshot.json")
+    active = set(roster(snapshot)) if "workers" in snapshot else None
+    pending = read(folder / "pending-roles.json")
+    if (
+        active is not None
+        and _is_num(pending.get("at"))
+        and pending["at"] > snapshot.get("at", 0)
+    ):
+        active.update(roster(pending))
     for f in folder.glob("role-*.json"):
+        if active is not None and f.stem[5:] not in active:
+            continue
         at = read(f).get("at")
         if _is_num(at) and 0 <= now - at <= days * 86400:
             known.add(f.stem[5:])
@@ -726,35 +937,35 @@ def sanitized_snapshot(item):
     }
     safe.update(
         note=excerpt(item.get("note")),
-        roles=[excerpt(v, 600) for v in (item.get("roles") or [])[:4]],
+        workers=roster(item),
+        facts=highlights(item),
     )
     return safe
 
 
-def save_checkpoint(folder, state, note, roles, now, partial=False):
+def save_checkpoint(
+    folder, state, note, workers, now, partial=False, marked=None, pro=True
+):
     path = folder / "snapshot.json"
     prev = read(path)
-    if not note and not roles:
+    if not note and not workers:
         return
-    if not roles and (_ACK.fullmatch(note) or state.get("ack") and len(note) <= 60):
+    if (
+        not partial
+        and not state.get("new_task")
+        and (_ACK.fullmatch(note) or state.get("ack") and len(note) <= 60)
+        and workers == roster(prev)
+    ):
         return
-    if not roles and prev.get("roles") and not state.get("new_task"):
-        roles = [excerpt(x, 600) for x in prev["roles"][:4] if isinstance(x, str)]
-    if not roles and state.get("inherit_roles") and not state.get("new_task"):
-        source = state.get("from_id", "")
-        if isinstance(source, str) and re.fullmatch("[a-f0-9]{24}", source):
-            cand = next(
-                (
-                    c
-                    for c in find_candidates(
-                        folder.parent, folder, now, dict(DEFAULT, mode="pro")
-                    )
-                    if c["id"] == source and c["revision"] == state.get("from_revision")
-                ),
-                None,
-            )
-            if cand:
-                roles = build_notes(cand, "pro", DEFAULT)[1:]
+    keep = {}
+    if pro and not state.get("new_task"):
+        carry = read(folder / "carry.json")
+        if carry.get("source") and carry.get("source") == state.get("from_revision"):
+            keep = highlights(carry)
+        if _is_num(prev.get("at")) and prev["at"] >= state.get("task_since", 0):
+            keep.update(highlights(prev))
+    if pro:
+        keep.update(marked or {})
     snap = dict(
         at=now,
         from_id=state.get("from_id"),
@@ -763,7 +974,8 @@ def save_checkpoint(folder, state, note, roles, now, partial=False):
         turns=state.get("turns", 0),
         max_input=state.get("max_input", 0),
         note=note or "部分进度，请核实子任务结果。",
-        roles=roles,
+        workers=workers,
+        facts=keep,
         partial=partial,
     )
     if prev.get("note") and not prev.get("partial"):
@@ -789,7 +1001,7 @@ def expire_excerpts(base, project, now):
             for f in folder.iterdir():
                 if (
                     not re.fullmatch(
-                        r"(snapshot|before-compact|previous|pending-roles|role-[0-9a-f]{24})[.]json",
+                        r"(snapshot|before-compact|previous|carry|pending-roles|role-[0-9a-f]{24})[.]json",
                         f.name,
                     )
                     or f.is_symlink()
@@ -838,36 +1050,45 @@ def process(d, base, home, now, project, folder, cfg):
     state = read(status)
     if event == "PostToolUse" and now - state.get("tool_check", 0) < 20:
         return {}
+    s = {} if event == "SubagentStop" else sample(d.get("transcript_path"), home)
+    if event == "UserPromptSubmit":
+        blocked = preflight(d, home, folder, state, s, now, cfg)
+        if blocked:
+            return blocked
+    if mode == "pro" and state.get("version") == "0.6.0":
+        legacy = read(folder / "snapshot.json")
+        if legacy and "workers" not in legacy:
+            migrated = roster(legacy, folder)
+            if migrated:
+                write(folder / "snapshot.json", dict(legacy, workers=migrated))
+    state.pop("inherit_roles", None)  # Legacy v0.6 state.
     state["version"] = VERSION
     out = {}
     messages = []
     if event == "SubagentStop":
         if mode == "pro" and d.get("agent_id"):
+            raw = d.get("last_assistant_message") or ""
+            detail = clipped(raw, DETAIL_LIMIT)
+            if not detail:
+                return {}
             write(
                 folder / ("role-" + key(d["agent_id"]) + ".json"),
-                dict(at=now, note=excerpt(d.get("last_assistant_message"), 600)),
+                dict(at=now, note=detail, cut=len(redact(raw)) > DETAIL_LIMIT),
             )
-            # A completed child survives a parent process that never emits Stop.
-            roles = role_entries(folder, state.get("started", now), now)
-            if roles:
-                prev = read(folder / "snapshot.json")
-                if not prev or prev.get("partial"):
-                    save_checkpoint(
-                        folder,
-                        state,
-                        "子任务已结束，主任务未确认完成。",
-                        roles,
-                        now,
-                        True,
-                    )
-                else:
-                    write(folder / "pending-roles.json", dict(at=now, roles=roles))
+            workers = collect(folder, state, now, True)
+            prev = read(folder / "snapshot.json")
+            if not prev or prev.get("partial") or state.get("new_task"):
+                save_checkpoint(
+                    folder,
+                    state,
+                    "子任务已结束，主任务未确认完成。",
+                    workers,
+                    now,
+                    True,
+                )
+            else:
+                write(folder / "pending-roles.json", dict(at=now, workers=workers))
         return {}
-    s = sample(d.get("transcript_path"), home)
-    if event == "UserPromptSubmit":
-        blocked = preflight(d, home, folder, state, s, now, cfg)
-        if blocked:
-            return blocked
     state["checked"] = now
     if event == "PostToolUse":
         state["tool_check"] = now
@@ -893,7 +1114,6 @@ def process(d, base, home, now, project, folder, cfg):
             )
             write(base / "ready.json", dict(at=now))
         prompt = (d.get("prompt") or "").strip()
-        state.pop("inherit_roles", None)
         state["ack"] = bool(
             _ACK.fullmatch(prompt)
             or re.fullmatch(r"好的?[，, ]*(?:今天)?先到这里[。.!！]*", prompt)
@@ -904,9 +1124,17 @@ def process(d, base, home, now, project, folder, cfg):
         if state["new_task"]:
             state.pop("from_id", None)
             state.pop("from_revision", None)
+            state["task_since"] = now
+            for name in ("carry.json", "pending-roles.json"):
+                (folder / name).unlink(missing_ok=True)
         choose(prompt, project, folder, state, out, mode, cfg, now, bool(s), messages)
         if out.get("decision") == "block":
             return out
+        if "_coverage" in state:
+            messages.append(state.pop("_coverage"))
+        carry = state.pop("_carry", None)
+        if carry:
+            write(folder / "carry.json", dict(at=now, **carry))
         if "hookSpecificOutput" not in out and (s or not state.get("started")):
             risk = state.get("notice", {})
             if risk and now - risk["at"] < 600 and risk["at"] != state.get("sent"):
@@ -919,28 +1147,31 @@ def process(d, base, home, now, project, folder, cfg):
         state["started"] = now
     if event == "Stop" and not any(state.get(k) for k in ("ambiguous", "retry")):
         raw = d.get("last_assistant_message") or ""
-        note = excerpt(raw)
-        roles = (
-            role_entries(folder, state.get("started", now), now)
-            if mode == "pro"
-            else []
-        )
+        note = clipped(raw, 1600) if mode == "pro" else excerpt(raw)
+        workers = collect(folder, state, now, mode == "pro")
         if raw.strip() and not note:
             if not (folder / "snapshot.json").exists():
                 write(
                     folder / "snapshot.json", dict(at=now, note="", filtered_empty=True)
                 )
             state["filtered_notice"] = now
-        save_checkpoint(folder, state, note, roles, now)
-        if roles:
+        save_checkpoint(
+            folder,
+            state,
+            note,
+            workers,
+            now,
+            marked=facts(raw) if mode == "pro" else {},
+            pro=mode == "pro",
+        )
+        (folder / "carry.json").unlink(missing_ok=True)
+        if workers:
             (folder / "pending-roles.json").unlink(missing_ok=True)
-        state.pop("inherit_roles", None)
         state["completed"] = now
     if event == "PreCompact":
         backup = read(folder / "snapshot.json")
         if backup:
             backup["note"] = excerpt(backup.get("note"))
-            backup["roles"] = [excerpt(x, 600) for x in backup.get("roles", [])[:4]]
             write(folder / "before-compact.json", sanitized_snapshot(backup))
     write(status, state)
     if messages:

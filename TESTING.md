@@ -35,3 +35,9 @@ An intercepted model request can be counted at a local endpoint. Usage estimates
 ## 中文说明
 
 前两条离线命令分别运行单元测试和错误检测验证。集成测试需要安装 Codex CLI，使用临时目录和本地固定响应。只有隔离的 preflight 和 compare 测试临时信任已检查的测试钩子，请勿将对应参数用于日常工作。升级测试会执行指定本地标签中的代码，请先核实标签。真实任务比较应覆盖主线程和全部子线程，单次账户读数无法精确归因。
+
+## Swarm regression tests
+
+Run `python3 -B -m unittest discover -s tests -p test_swarm.py` for the isolated Pro fixtures. They exercise incremental updates, interrupted work, inherited revisions, concurrent completions, role lookups, explicit task changes, adjacent legacy turns and digest limits. These are local event replays.
+
+For a real comparison, freeze the same project and checkpoint before branching. Have six workers review separate rules, update one rule with the original worker and ask each branch to implement the same checker with three independent workers. Compare the original thread, the old recovery implementation and the candidate. Prepare hidden cases before execution. Verify field values, count all worker calls and report cached and uncached input separately. Record order and cache conditions. A warm original thread may use less uncached input than either fresh chat.

@@ -24,3 +24,9 @@ If `CODEX_HOME` is unset, the default base is typically `~/.codex`. Excerpts are
 - Uninstalling keeps local data. Manual handoffs are separate files that you manage in your project.
 
 When reporting a bug, use a minimal synthetic example. Leave out transcripts, account details, local paths, authentication files, reports, recovery codes and private project names.
+
+## Swarm checkpoints in Pro
+
+The local files can contain filtered portions of worker replies, including source code, labelled decisions and next steps. Each worker excerpt is limited to 4,096 characters. Copies may appear in a checkpoint, a prior version, a pending update, a pre-compaction backup and a continuation. Retention uses the file's checkpoint time. Continued work can therefore keep an older excerpt in a newer file. The recovery window does not delete files.
+
+A resume sends a limited digest to the configured model. The `roles` command displays the selected local copy in your terminal. Its output may also enter model context if Codex runs the command. Never publish private snapshots. Matching worker IDs cannot establish that the underlying work is still correct.

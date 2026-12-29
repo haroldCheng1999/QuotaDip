@@ -269,7 +269,7 @@ class Hooks(unittest.TestCase):
         self.fire("Stop", last_assistant_message="root")
         self.assertIn("agentResult", self.resume())
 
-    def test_roles_time_filter_before_limit(self):
+    def test_role_history_and_order_across_turns(self):
         guard.write(self.base / "settings.json", {"mode": "pro"})
         # Turn 1: 12 old subagents
         self.fire(sid="a", prompt="turn 1")
@@ -294,7 +294,8 @@ class Hooks(unittest.TestCase):
         ctx = self.resume("b")
         self.assertIn("turn2_root", ctx)
         self.assertIn("freshAgentResult", ctx)
-        self.assertNotIn("oldAgent_", ctx)
+        self.assertIn("oldAgent_00", ctx)
+        self.assertIn("oldAgent_11", ctx)
 
         # Deterministic descending `at` order when >4 subagents in the same turn
         self.fire(sid="a", prompt="turn 3")
@@ -309,8 +310,9 @@ class Hooks(unittest.TestCase):
         project = self.base / "projects" / guard.key(str(self.cwd.resolve()))
         cand = guard.find_candidates(project, None, self.now, {"mode": "pro"})[0]
         notes = guard.build_notes(cand, "pro", {"mode": "pro"})
+        self.assertEqual(len(notes), 20)
         self.assertEqual(
-            notes,
+            notes[:5],
             [
                 "turn3_root",
                 "orderAgent_05",
