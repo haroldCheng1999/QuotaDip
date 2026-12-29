@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+.ruff_cache/
+work/
+.env
+.env.*
+!.env.example
+*.jsonl
+*.log
+*.zip
+*.bundle
+.codex/
+quotadip-data/
+report.html

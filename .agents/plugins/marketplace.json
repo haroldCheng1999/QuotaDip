@@ -1,0 +1,10 @@
+{
+  "name": "quotadip",
+  "interface": {"displayName": "QuotaDip"},
+  "plugins": [{
+    "name": "quotadip",
+    "source": {"source": "local", "path": "./plugins/quotadip"},
+    "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+    "category": "Productivity"
+  }]
+}

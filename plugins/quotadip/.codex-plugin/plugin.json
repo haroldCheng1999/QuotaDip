@@ -1,0 +1,21 @@
+{
+  "name": "quotadip",
+  "version": "0.6.0",
+  "description": "Inspect local Codex cache reuse and checkpoint long tasks across pauses.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "QuotaDip Core",
+    "shortDescription": "Cache diagnostics and task handoffs",
+    "category": "Productivity",
+    "defaultPrompt": [
+      "Use QuotaDip to analyze my last 7 days of Codex usage",
+      "Use QuotaDip to save a checkpoint for this task",
+      "用 QuotaDip 分析最近 7 天的用量"
+    ],
+    "developerName": "QuotaDip contributors"
+  },
+  "author": {
+    "name": "QuotaDip contributors"
+  },
+  "license": "MIT"
+}
