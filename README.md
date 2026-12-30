@@ -6,6 +6,17 @@ QuotaDip helps you pick up a long Codex task after a break. Inspect cache reuse,
 
 **v0.7.0 Beta** · Tested on macOS · Python 3.9+ · No third-party Python packages
 
+## Results
+
+In one cold-cache Swarm test, QuotaDip v0.7.0 Pro restored all six worker reports in a new chat. Compared with continuing the original thread after nearly 18 hours, the new chat used fewer input tokens.
+
+- **78.2% less input on the first request** (62,816 → 13,688 tokens)
+- **66.8% less total input** (442,479 → 146,821 tokens)
+- **52.6% less uncached input** (86,646 → 41,094 tokens)
+- **No drop in measured quality.** Both implementations passed all 896 test cases.
+
+Totals include the lead and all three workers during recovery. Subscription usage can vary, and a warm original thread may use less uncached input. [See the test setup and all three runs](TESTING.md#cold-cache-results).
+
 ## Get started
 
 Download the repository with **Code → Download ZIP**, extract it and open a terminal in the extracted folder. Review the scripts before running them. You'll need a working Codex CLI. On macOS the installer also checks common desktop app locations.
