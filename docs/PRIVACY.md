@@ -30,3 +30,9 @@ When reporting a bug, use a minimal synthetic example. Leave out transcripts, ac
 The local files can contain filtered portions of worker replies, including source code, labelled decisions and next steps. Each worker excerpt is limited to 4,096 characters. Copies may appear in a checkpoint, a prior version, a pending update, a pre-compaction backup and a continuation. Retention uses the file's checkpoint time. Continued work can therefore keep an older excerpt in a newer file. The recovery window does not delete files.
 
 A resume sends a limited digest to the configured model. The `roles` command displays the selected local copy in your terminal. Its output may also enter model context if Codex runs the command. Never publish private snapshots. Matching worker IDs cannot establish that the underlying work is still correct.
+
+## Task selection and package cleanup in 0.7.1
+
+When confirmation is needed, only timestamps, short identifiers and task types appear in the selection request. Local preview includes excerpts. New pause records store hashes of ancestor directories to apply project exclusions even in the global list. These hashes are pseudonymous. With exclusions in place, use `pauses --cwd PATH` to check older records whose scope is unknown. Active hooks block recovery codes in excluded directories.
+
+Successful upgrades, mode changes and uninstall remove inactive program copies verified against local receipts or known v0.6.0 and v0.7.0 packages. Unknown, modified and rollback copies are retained. Uninstall leaves a local marker for diagnostics. It keeps history, reports and user preferences.

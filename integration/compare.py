@@ -51,7 +51,11 @@ class Endpoint(BaseHTTPRequestHandler):
                 "content": [
                     {
                         "type": "output_text",
-                        "text": "Result QD-RIVER-582. Next: validate 17 cases.",
+                        "text": getattr(
+                            self.server,
+                            "reply",
+                            "Result QD-RIVER-582. Next: validate 17 cases.",
+                        ),
                     }
                 ],
             },

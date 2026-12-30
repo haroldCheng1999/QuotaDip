@@ -4,7 +4,13 @@
 
 QuotaDip helps you pick up a long Codex task after a break. Inspect cache reuse, save a handoff, or pause a large submission before it reaches the model.
 
-**v0.7.0 Beta** · Tested on macOS · Python 3.9+ · No third-party Python packages
+**v0.7.1 Beta** · Tested on macOS · Python 3.9+ · No third-party Python packages
+
+## Choosing the right task
+
+In Smart or Pro, send `Resume last task` in a fresh chat in the same directory. If the newest conversation is short, QuotaDip may ask for confirmation even when there is only one choice. Reply `Choose 1` or `Choose 2` within ten minutes. The list shows times and IDs. No candidate text enters the model request until you select one. To check excerpts and version-specific codes locally, run `python3 quotadip.py preview --cwd "/path/to/project"` in your terminal.
+
+Start a separate job with `New task` to keep it eligible after one turn. A code for a superseded checkpoint cannot redirect you to a branch. Open the newer conversation or choose again. To filter pause history, use `python3 quotadip.py pauses --cwd "/path/to/project"`.
 
 ## Results
 
@@ -52,10 +58,10 @@ Review [the hook definitions](autopilot/hooks.json) and [handler](autopilot/guar
 After **60 minutes** of inactivity, QuotaDip pauses a submission if the previous input reached **50,000 tokens**. Pro also counts the last observed input of verified completed child sessions when available. This historical estimate can include shared prefixes.
 
 1. **For a smaller restart**, open a new chat in the same project directory. Copy the recovery code from the notice, for example `Resume last task #a1b2c3d4e5f6`. Append any new instructions. The paused prompt is never forwarded automatically.
-2. **If you missed the notice**, run `python3 quotadip.py pauses`. A code only matches the saved version of that checkpoint. Without a code, try `Resume last task` in a fresh chat. If there are multiple candidates, reply with `选 1`, `选 2` or `选 3` within ten minutes.
+2. **If you missed the notice**, run `python3 quotadip.py pauses`. A code only matches the saved version of that checkpoint. Without a code, try `Resume last task` in a fresh chat. If there are multiple candidates, reply with `Choose 1`, `Choose 2` or `Choose 3` within ten minutes.
 3. **To keep the full history**, resend your request in the original chat with the prefix `Continue in place, `. This accepts the risk for that submission.
 
-If no usable excerpt exists, use a manual handoff or continue in place. For warnings without pausing, set `"pause": 0` in your existing QuotaDip settings file. Some notices and the optional macOS launcher menu are in Chinese.
+If no usable excerpt exists, use a manual handoff or continue in place. For warnings without pausing, set `"pause": 0` in your existing QuotaDip settings file. The macOS launcher menu includes English and Chinese instructions.
 
 ## Resume a Swarm task in Pro
 
@@ -86,7 +92,7 @@ Use a current 12-character ticket when more than one checkpoint is available. Li
 | `python3 quotadip.py preview --cwd "/path/to/project"` | Inspect eligible excerpts locally. |
 | `python3 quotadip.py include --cwd "/path/to/project"` | Remove a project exclusion. |
 | `python3 quotadip.py purge --older-than 30 --cwd "/path/to/project"` | Preview old session directories. Add `--yes` only to delete them. |
-| `python3 quotadip.py remove` | Uninstall the plugins and retain local data. |
+| `python3 quotadip.py remove` | Uninstall and remove verified program copies. Keep local data and rollback backups. |
 
 The seven-day recovery window limits selection. Automatic deletion is off by default. See [local data and retention](docs/PRIVACY.md).
 

@@ -19,14 +19,16 @@ These checks require a local Codex CLI. They use disposable Codex homes, a loopb
 python3 -B integration/onboarding.py
 python3 -B integration/preflight.py
 python3 -B integration/compare.py
+python3 -B integration/recovery.py
 ```
 
 - **Onboarding** installs Core, verifies skill discovery, checks that untrusted automatic hooks do not store replies, then tests mode changes, removal and reinstall.
 - **Preflight** lowers the thresholds for the fixture, counts requests at the local endpoint and checks that repeated pauses send zero requests. It then checks targeted recovery, stale codes and explicit continuation.
 - **Comparison** checks which fixture markers enter the request in an old chat and a new chat. Optional local tokenization uses `tiktoken` if installed. The first use of its tokenizer may download vocabulary data.
-- **Upgrade** is optional. In a Git checkout with a trusted local release tag, run `python3 -B integration/upgrade.py v0.6.0` to exercise reinstall and failure recovery. For an upgrade, use a trusted earlier tag present in your checkout. This test executes code from the selected tag.
+- **Recovery** exercises Smart and Pro with a newer single-turn task, parent exclusions, expired codes, an existing continuation and uninstall. It uses the macOS launchers, synthetic timestamps and the default protection thresholds.
+- **Upgrade** is optional. In a Git checkout with a trusted local release tag, run `python3 -B integration/upgrade.py v0.7.0` to exercise reinstall and failure recovery. For an upgrade, use a trusted earlier tag present in your checkout. This test executes code from the selected tag.
 
-Review the code first. Only the isolated preflight and comparison scripts use a per-process hook trust override. Never add that flag to regular Codex commands.
+Review the code first. Only the isolated preflight, comparison and recovery scripts use a per-process hook trust override. Never add that flag to regular Codex commands.
 
 ## What to measure
 
@@ -34,7 +36,7 @@ An intercepted model request can be counted at a local endpoint. Usage estimates
 
 ## 中文说明
 
-前两条离线命令分别运行单元测试和错误检测验证。集成测试需要安装 Codex CLI，使用临时目录和本地固定响应。只有隔离的 preflight 和 compare 测试临时信任已检查的测试钩子，请勿将对应参数用于日常工作。升级测试会执行指定本地标签中的代码，请先核实标签。真实任务比较应覆盖主线程和全部子线程，单次账户读数无法精确归因。
+前两条离线命令分别运行单元测试和错误检测验证。集成测试需要安装 Codex CLI，使用临时目录和本地固定响应。只有隔离的 preflight、compare 和 recovery 测试临时信任已检查的测试钩子，请勿将对应参数用于日常工作。升级测试会执行指定本地标签中的代码，请先核实标签。真实任务比较应覆盖主线程和全部子线程，单次账户读数无法精确归因。
 
 ## Swarm regression tests
 

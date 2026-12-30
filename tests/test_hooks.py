@@ -152,24 +152,19 @@ class Hooks(unittest.TestCase):
         self.assertNotIn("ambiguous", metrics_d)
 
     def test_task_vs_casual_qa(self):
-        # Qualifying 2-turn task + 1-turn casual Q&A -> auto-resumes long task
+        # The last short task could be real work. Do not silently inject either one.
         self.save("long", "long_task_result", turns=2)
         self.now += 10
         self.save("short", "casual_qa_result", turns=1)
         ctx = self.resume("r1")
-        self.assertIn("long_task_result", ctx)
+        self.assertIn("Multiple", ctx)
+        self.assertNotIn("long_task_result", ctx)
         self.assertNotIn("casual_qa_result", ctx)
-
-        # Short snapshot referencing long task must NOT hide long task as ancestor
-        short_snap_path = (
-            self.base / "projects" / guard.key(str(self.cwd.resolve())) / guard.key("short") / "snapshot.json"
-        )
-        short_snap = guard.read(short_snap_path)
-        short_snap.pop("from_id", None)
-        # Ensure explicit from_id doesn't trigger rule (b); test rule (c) filtering before ancestors
         project = self.base / "projects" / guard.key(str(self.cwd.resolve()))
         cands = guard.find_candidates(project, None, self.now, {})
-        self.assertEqual([c["id"] for c in cands], [guard.key("long")])
+        self.assertEqual([c["id"] for c in cands], [guard.key("short"),guard.key("long")])
+        self.assertTrue(cands[0]["brief"])
+        self.assertIn("long_task_result", str(self.fire(sid="r1",prompt="选 2")))
 
         # Two qualifying tasks -> ambiguous
         self.now += 10
@@ -205,8 +200,10 @@ class Hooks(unittest.TestCase):
         self.fire(sid="qa45", prompt="casual question", transcript_path=log_45k)
         self.fire("Stop", sid="qa45", last_assistant_message="casual_45k_reply")
         project = self.base / "projects" / guard.key(str(self.cwd.resolve()))
-        self.assertEqual(guard.find_candidates(project, None, self.now, {}), [])
-        self.assertFalse(self.resume("r_none"))
+        self.assertTrue(guard.find_candidates(project, None, self.now, {})[0]["brief"])
+        result = self.resume("r_none")
+        self.assertIn("Choose 1", result)
+        self.assertNotIn("casual_45k_reply", result)
 
         # Single-turn task with max_input=50000 MUST qualify
         self.now += 10

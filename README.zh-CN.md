@@ -4,11 +4,17 @@
 
 QuotaDip 帮你在长时间暂停后接着做 Codex 任务。你可以查看缓存命中情况、保存交接文件，或在大段历史发给模型之前自动暂停本次提交。
 
-**v0.7.0 Beta** · 已在 macOS 测试 · Python 3.9+ · 无第三方 Python 依赖
+**v0.7.1 Beta** · 已在 macOS 测试 · Python 3.9+ · 无第三方 Python 依赖
+
+## 如何选对任务
+
+在 Smart 或 Pro 模式下，在同目录新对话发送「继续上次的工作」。如果最新会话很短，即使只有一个候选，也可能需要确认。看准时间和编号，在 10 分钟内回复「选 1」或「选 2」。选择前，候选正文不会随这次请求发给模型。要核对摘录和恢复码，请在本机终端的 QuotaDip 目录运行 `python3 quotadip.py preview --cwd "/项目目录"`。
+
+开始独立工作时以「新任务」开头，只做一轮也能保留为正式任务。旧恢复码不会自动跳到其他分支。如果有后续进度，请打开续接后的对话或重新选择。可用 `python3 quotadip.py pauses --cwd "/项目目录"` 单独检查该项目。
 
 ## 结果
 
-在一次 Swarm 冷缓存实测中，任务暂停近 18 小时后，QuotaDip v0.7.0 Pro 在新对话中恢复了全部 6 份智能体报告。与直接继续原线程相比，本次结果如下。
+在 v0.7.0 的一次 Swarm 冷缓存实测中，任务暂停近 18 小时后，QuotaDip v0.7.0 Pro 在新对话中恢复了全部 6 份智能体报告。与直接继续原线程相比，本次结果如下。
 
 - **首轮输入减少 78.2%**（62,816 → 13,688 个 Token）
 - **累计输入减少 66.8%**（442,479 → 146,821 个 Token）
@@ -88,7 +94,7 @@ python3 quotadip.py roles --cwd "/项目目录" --ticket 恢复码 --role 角色
 | `python3 quotadip.py preview --cwd "/path/to/project"` | 在本机预览候选摘录。 |
 | `python3 quotadip.py include --cwd "/path/to/project"` | 解除项目排除。 |
 | `python3 quotadip.py purge --older-than 30 --cwd "/path/to/project"` | 预览旧会话目录。确认需要删除时才加 `--yes`。 |
-| `python3 quotadip.py remove` | 卸载插件，保留本地数据。 |
+| `python3 quotadip.py remove` | 卸载插件并清理已核实的程序副本，保留本地数据和回滚备份。 |
 
 默认 7 天是恢复候选的筛选范围，自动清理默认关闭。详见[本地数据说明](docs/DATA.zh-CN.md)。
 

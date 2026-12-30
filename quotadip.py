@@ -1,6 +1,7 @@
 """Install and manage QuotaDip from this checkout. No third-party imports."""
 
 import argparse
+import hashlib
 from datetime import datetime
 import json
 import os
@@ -76,9 +77,10 @@ def format_quota_window(name, win, now):
     label = _window_label(minutes)
     remain_str = f"{remain:g}%" if _is_number(remain) else str(remain)
     reset_str = _format_reset(reset, now)
+    window = f"{int(minutes)} min" if _is_number(minutes) else "window"
     if reset_str:
-        return f"{name}: {label} 剩余 {remain_str} (重置 {reset_str})"
-    return f"{name}: {label} 剩余 {remain_str}"
+        return f"{name}: {label} 剩余 {remain_str} (重置 {reset_str}) · {window} remaining {remain_str}, resets {reset_str}"
+    return f"{name}: {label} 剩余 {remain_str} · {window} remaining {remain_str}"
 
 
 def _human_size(num_bytes):
@@ -267,6 +269,9 @@ def preview_project(base, cwd=None, now=None, cfg=None):
     def _describe_candidate(cand, prefix="  "):
         at_str = _format_ts(cand.get("at")) or str(cand.get("at"))
         meta = [f"id={cand['id']}", f"at={at_str}"]
+        if cand.get("brief"):
+            meta.append("short · confirm / 短对话，需确认")
+        meta.append("ticket=" + guard.ticket(cand))
         if cand.get("turns") is not None:
             meta.append(f"turns={cand['turns']}")
         if cand.get("max_input") is not None:
@@ -283,7 +288,11 @@ def preview_project(base, cwd=None, now=None, cfg=None):
                 )
 
     if len(candidates) == 1:
-        lines.append("Selected candidate:")
+        lines.append(
+            "Confirmation required / 需确认"
+            if candidates[0]["brief"]
+            else "Selected candidate:"
+        )
         _describe_candidate(candidates[0])
     else:
         shown = candidates[:3]
@@ -646,7 +655,7 @@ def _check_gui_python(gui_path=GUI_PATH):
         return (
             False,
             "python3 (GUI PATH)",
-            f"未在 GUI 常用 PATH ({gui_path}) 中找到 python3",
+            f"Python 3 missing in GUI PATH. / 未在 GUI 常用 PATH ({gui_path}) 中找到 python3",
         )
     try:
         proc = subprocess.run(
@@ -721,7 +730,11 @@ def _check_plugin_cache(home, root):
 
     cache_dir = home / "plugins" / "cache" / "quotadip" / "quotadip"
     if not cache_dir.is_dir() or cache_dir.is_symlink():
-        return False, "plugin cache version", f"缓存目录缺失 ({cache_dir})，需重新安装"
+        return (
+            False,
+            "plugin cache version",
+            f"Cache missing. Reinstall. / 缓存目录缺失 ({cache_dir})，需重新安装",
+        )
 
     cached_vers = []
     for entry in sorted(cache_dir.iterdir(), key=lambda p: p.name):
@@ -732,9 +745,13 @@ def _check_plugin_cache(home, root):
         cached_vers.append(data.get("version") or entry.name)
 
     if not cached_vers:
-        return False, "plugin cache version", f"缓存为空 ({cache_dir})，需重新安装"
+        return (
+            False,
+            "plugin cache version",
+            f"Cache empty. Reinstall. / 缓存为空 ({cache_dir})，需重新安装",
+        )
     if all(v == src_ver for v in cached_vers):
-        return True, "plugin cache version", f"版本一致 ({src_ver})"
+        return True, "plugin cache version", f"Version matches / 版本一致 ({src_ver})"
     return (
         False,
         "plugin cache version",
@@ -745,7 +762,11 @@ def _check_plugin_cache(home, root):
 def _check_latest_rollout(home):
     sessions_dir = home / "sessions"
     if not sessions_dir.is_dir() or sessions_dir.is_symlink():
-        return False, "latest rollout sample", f"未找到 {sessions_dir}"
+        return (
+            False,
+            "latest rollout sample",
+            f"No sessions. Complete a project turn. / 未找到 {sessions_dir}",
+        )
     sessions_root = sessions_dir.resolve()
     candidates = []
     for dirpath, dirnames, filenames in os.walk(str(sessions_dir), followlinks=False):
@@ -764,7 +785,11 @@ def _check_latest_rollout(home):
                 continue
             candidates.append((st.st_mtime, fpath))
     if not candidates:
-        return False, "latest rollout sample", "未找到非符号链接 rollout-*.jsonl 日志"
+        return (
+            False,
+            "latest rollout sample",
+            "No regular session logs. / 未找到非符号链接 rollout-*.jsonl 日志",
+        )
     _, latest_file = max(candidates, key=lambda x: (x[0], str(x[1])))
     sample = guard.sample(str(latest_file), home)
     if sample and _is_number(sample.get("ts")):
@@ -772,12 +797,12 @@ def _check_latest_rollout(home):
         return (
             True,
             "latest rollout sample",
-            f"{latest_file.name}: 已识别 token_count ({', '.join(keys) or 'ts'})",
+            f"{latest_file.name}: Found token_count / 已识别 token_count ({', '.join(keys) or 'ts'})",
         )
     return (
         False,
         "latest rollout sample",
-        f"{latest_file.name}: 未识别到有效 token_count 记录",
+        f"{latest_file.name}: No valid usage event. / 未识别到有效 token_count 记录",
     )
 
 
@@ -861,9 +886,14 @@ def check_skills(home):
         return (
             False,
             "skills/list",
-            "请在 Codex 中启用 QuotaDip 并检查 " + ", ".join(missing),
+            "Enable QuotaDip and check skills. / 请在 Codex 中启用 QuotaDip 并检查 "
+            + ", ".join(missing),
         )
-    return True, "skills/list", "用量分析和手动交接均已启用"
+    return (
+        True,
+        "skills/list",
+        "Audit and handoff enabled. / 用量分析和手动交接均已启用",
+    )
 
 
 def check_runtime(home, root):
@@ -876,7 +906,7 @@ def check_runtime(home, root):
         return (
             False,
             name,
-            "未验证：客户端未返回可用信息。请检查 Codex 版本及运行状态",
+            "Could not verify the Codex runtime. / 未验证：客户端未返回可用信息。请检查 Codex 版本及运行状态",
         )
     expected = guard.read(root / "plugins/quotadip/.codex-plugin/plugin.json").get(
         "version"
@@ -884,7 +914,7 @@ def check_runtime(home, root):
     base = home / "quotadip"
     cfg = guard.settings(base)
     if cfg is None:
-        return False, name, "配置损坏，无法确认模式"
+        return False, name, "Invalid settings. / 配置损坏，无法确认模式"
     mode = cfg["mode"] if (base / "settings.json").exists() else "basic"
     hooks = [
         x
@@ -894,15 +924,15 @@ def check_runtime(home, root):
     events = desired_events(mode)
     if not events:
         return (
-            (False, name, "检测到残留事件，请运行 off")
+            (False, name, "Unexpected hooks. Run off. / 检测到残留事件，请运行 off")
             if hooks
-            else (True, name, "Core · 0 个自动事件")
+            else (True, name, "Core · 0 automatic hooks / 0 个自动事件")
         )
     failed = []
     if len(hooks) != len(events) or any(
         x.get("pluginId") != AUTO + "@quotadip" for x in hooks
     ):
-        failed.append("未验证，事件数或来源不匹配")
+        failed.append("Hook count or source mismatch. / 未验证，事件数或来源不匹配")
     for event in sorted(events):
         rows = [x for x in hooks if x.get("eventName") == event]
         if len(rows) != 1:
@@ -917,7 +947,8 @@ def check_runtime(home, root):
         return (
             False,
             name,
-            ", ".join(failed) + "。升级后重启并在 Settings → Hooks 审核。",
+            ", ".join(failed)
+            + ". Restart Codex and review Settings → Hooks. / 升级后重启并在 Settings → Hooks 审核。",
         )
     return (
         True,
@@ -930,7 +961,11 @@ def check_activity(home):
     base = home / "quotadip"
     cfg = guard.settings(base)
     if cfg is None:
-        return False, "settings", "配置损坏，已暂停存档和恢复。请修复 settings.json"
+        return (
+            False,
+            "settings",
+            "Invalid settings. Protection paused. / 配置损坏，已暂停存档和恢复。请修复 settings.json",
+        )
     if cfg["mode"] == "basic":
         return True, "settings", "basic · 自动存档关闭"
     last = max(
@@ -948,7 +983,7 @@ def check_activity(home):
         return (
             False,
             "activity",
-            "未观测到当前版本事件。审核后在项目内正常对话，再运行 doctor",
+            "No recent events. Review hooks and complete a project turn. / 未观测到当前版本事件。审核后在项目内正常对话，再运行 doctor",
         )
     return True, "activity", guard.VERSION + " · last " + _format_ts(last)
 
@@ -958,6 +993,22 @@ def run_doctor(home=None, root=ROOT, gui_path=GUI_PATH):
     home, _ = _resolve_paths(home=home)
     root = Path(root)
     settings = home / "quotadip/settings.json"
+    plugin_dir = home / "plugins/cache/quotadip"
+    if not any(plugin_dir.glob("*/*/.codex-plugin/plugin.json")):
+        removed = guard.read(settings.parent / "removed.json").get("removed")
+        if (
+            removed
+            or not (home / "config.toml").exists()
+            or "quotadip@quotadip"
+            not in (home / "config.toml").read_text(errors="replace")
+        ):
+            text = "QuotaDip is not installed. Run python3 quotadip.py. / 尚未安装。运行 python3 quotadip.py"
+            return dict(
+                ok=bool(removed),
+                exit_code=0 if removed else 1,
+                checks=[(bool(removed), "installation", text)],
+                output=text,
+            )
     if (
         guard.read(settings).get("mode") == "basic"
         or not settings.exists()
@@ -1009,7 +1060,7 @@ def cli_path():
             if os.access(path, os.X_OK):
                 return str(path)
     raise RuntimeError(
-        "找不到 Codex。请先安装 Codex CLI，或设置 QD_CODEX 指向可执行文件。"
+        "Codex not found. Install the CLI or set QD_CODEX. / 找不到 Codex。请先安装 Codex CLI，或设置 QD_CODEX 指向可执行文件。"
     )
 
 
@@ -1044,6 +1095,73 @@ def cached(home):
 
 def desired_events(mode):
     return {"basic": set(), "smart": {"userPromptSubmit", "stop"}, "pro": EVENTS}[mode]
+
+
+PRISTINE_RELEASES = {
+    "34725d2494a390fa98c63bb82a7f46b7369802eee72737f53b964834b4ca3073",  # 0.6.0 basic
+    "073c6c3409ae51c3ea7e3b9cba745b56f9551eff67f8d9493158c656d2cee814",  # 0.6.0 smart
+    "964fc63be7139b4f7f8d004dcc5fda4209c3f4065e295f2059af026333172843",  # 0.6.0 pro
+    "fc1705b2420b929237400e7b7c4168917f654361d28d3bb2022b65f4dd1baeb4",  # 0.7.0 basic
+    "d9ce5e9950677968c55bcb47ef7f90c02c7304c99c932eb15d9c27d0cc904709",  # 0.7.0 smart
+    "5f66cb772e71f2a16639d457d1e49e1c62e4ed2f62f58d6e6b47c6a8096bd768",  # 0.7.0 pro
+}
+
+
+def release_fingerprint(path):
+    """Identify a complete, unmodified local distribution, including extra files."""
+    if path.is_symlink() or not path.is_dir():
+        return None
+    tree = {}
+    for f in sorted(path.rglob("*")):
+        if f.is_symlink():
+            return None
+        if f.is_dir():
+            if not any(f.iterdir()):
+                return None
+            continue
+        if not f.is_file():
+            return None
+        if f.name == ".qd-receipt.json" and f.parent == path:
+            continue
+        tree[f.relative_to(path).as_posix()] = hashlib.sha256(
+            f.read_bytes()
+        ).hexdigest()
+    return hashlib.sha256(json.dumps(tree, sort_keys=True).encode()).hexdigest()
+
+
+def clean_releases(base, active):
+    """Run only after a verified switch or removal. Never collect rollback packages."""
+    if base.is_symlink():
+        return
+    for path in base.glob("release-*"):
+        if (
+            path == active
+            or not re.fullmatch(r"release-[a-z0-9_]{8}", path.name)
+            or path.is_symlink()
+            or not path.is_dir()
+        ):
+            continue
+        try:
+            receipt = path / ".qd-receipt.json"
+            if (
+                not (path / MARKET).is_file()
+                or not (path / "plugins" / CORE / MANIFEST).is_file()
+            ):
+                continue
+            if receipt.exists() and set(guard.read(receipt)) != {"sha256"}:
+                continue
+            digest = release_fingerprint(path)
+            if digest and (
+                digest in PRISTINE_RELEASES
+                or guard.read(receipt).get("sha256") == digest
+            ):
+                shutil.rmtree(path)
+        except OSError:
+            print(
+                "Kept unavailable package / 已保留无法检查的安装包",
+                path.name,
+                file=sys.stderr,
+            )
 
 
 def stage(base, mode, previous=None):
@@ -1099,6 +1217,10 @@ def stage(base, mode, previous=None):
                 shutil.copyfile(ROOT / "autopilot/guard.py", auto / "hooks/guard.py")
                 catalog["plugins"].append(entry(AUTO))
         guard.write(path / MARKET, catalog)
+        if not previous:
+            guard.write(
+                path / ".qd-receipt.json", dict(sha256=release_fingerprint(path))
+            )
         return path
     except Exception:
         shutil.rmtree(path)
@@ -1125,7 +1247,7 @@ def attach(home, path):
     for spec in guard.read(path / MARKET)["plugins"]:
         codex("add", spec["name"] + "@quotadip")
     if not matches(cached(home), path):
-        raise RuntimeError("Codex 缓存与安装包不一致")
+        raise RuntimeError("Cache mismatch. / Codex 缓存与安装包不一致")
 
 
 def matches(installed, path):
@@ -1163,64 +1285,105 @@ def install_checked(home, base, mode):
         shutil.rmtree(path)
         if backup:
             raise RuntimeError(
-                f"安装失败，已恢复之前的插件。备份位于 {backup}。{error}"
+                f"Install failed. Previous plugins restored. / 安装失败，已恢复之前的插件。备份位于 {backup}。{error}"
             ) from error
         raise
     if backup:
         shutil.rmtree(backup)
+    clean_releases(base, path)
     return True
 
 
 def recent_pauses(base, cwd=None, now=None):
     now = time.time() if now is None else now
     cfg = guard.settings(base)
-    if not cfg or cfg["mode"] == "basic" or not (base / "settings.json").is_file():
-        return "自动保护未启用或配置无效。"
+    if (
+        not cfg
+        or cfg["mode"] == "basic"
+        or not (base / "settings.json").is_file()
+        or (base / "removed.json").exists()
+    ):
+        return "Protection is off or unavailable. / 自动保护未启用或配置无效。"
     root = base / "projects"
+    empty = "No eligible pauses. / 暂无可用暂停记录。"
     if root.is_symlink() or not root.is_dir():
-        return "暂无暂停记录。"
+        return empty
+    target = Path(cwd).resolve() if cwd else None
+    if target and guard.disabled(base, target):
+        return "Project excluded. / 项目已排除。"
+    exclusions = {p.name for p in (base / "disabled").glob("*")}
     items = []
+    hidden = False
     for project in root.iterdir():
-        if not project.is_dir() or project.is_symlink():
+        if not project.is_dir() or project.is_symlink() or project.name in exclusions:
             continue
-        if cwd and project.name != guard.key(str(Path(cwd).resolve())):
+        if target and project.name != guard.key(str(target)):
             continue
         files = [f for f in project.glob("*/pause.json") if not f.parent.is_symlink()]
         if not files:
             continue
+        superseded = {}
         active = {
             c["id"]: guard.ticket(c)
-            for c in guard.find_candidates(project, None, now, cfg)
+            for c in guard.find_candidates(project, None, now, cfg, superseded)
         }
         for f in files:
             rec = guard.read(f)
             at = rec.get("at")
             if not guard._is_num(at) or not 0 <= now - at < cfg["days"] * 86400:
                 continue
+            scope = rec.get("scope")
+            if exclusions and not target:
+                if (
+                    not isinstance(scope, list)
+                    or not scope
+                    or not all(
+                        isinstance(v, str) and re.fullmatch("[a-f0-9]{24}", v)
+                        for v in scope
+                    )
+                ):
+                    hidden = True
+                    continue
+                if exclusions.intersection(scope):
+                    continue
+            sid = f.parent.name
             pin = rec.get("ticket")
-            text = "原摘录不可用，检查交接文件"
-            if pin and pin == active.get(f.parent.name):
-                text = "继续上次的工作 #" + pin
+            if pin and pin == active.get(sid):
+                text = "Resume last task #" + pin + " / 继续上次的工作 #" + pin
+            elif sid in superseded and (not pin or pin == superseded[sid]):
+                text = "Newer continuation available. Open it or choose again in a fresh chat. / 已有后续进度，请打开最新续接对话或在新对话重新选择。"
+            else:
+                text = "Checkpoint changed or expired. Check preview or handoff. / 摘录已更新或过期，请查看 preview 或交接文件。"
             items.append((at, _format_ts(at) + " · " + project.name[:8] + " · " + text))
+    legacy = (
+        "\nCheck older records with pauses --cwd PATH / 旧记录请指定项目目录查询。"
+        if hidden
+        else ""
+    )
     if not items:
-        return "暂无暂停记录。"
+        return empty + legacy
     return (
-        "在原项目的新对话中发送对应口令，另行补充本次要求。\n"
+        "Use a fresh chat in the same project. Filter with pauses --cwd PATH. / 在原项目新对话中使用口令，可按项目筛选。\n"
         + "\n".join(row for _, row in sorted(items, reverse=True)[:5])
-        + "\n保留完整历史请在旧对话以「原线程继续，」开头重发。"
+        + legacy
+        + "\nTo keep history, prefix with Continue in place, / 保留完整历史请在旧对话以「原线程继续，」开头重发。"
     )
 
 
 def welcome(mode):
     if mode == "basic":
         return (
+            "QuotaDip Core installed. Automatic protection is off. No extra approval required.\n"
+            "Start a new chat and ask QuotaDip to analyze the last 7 days or save a handoff.\n"
             "QuotaDip Core 已安装 · 自动保护关闭，无需额外授权。\n"
-            "打开 Codex 新对话，试试「用 QuotaDip 分析最近 7 天的用量」\n"
-            "也可以说「用 QuotaDip 保存当前进度」。"
+            "打开 Codex 新对话，试试「用 QuotaDip 分析最近 7 天的用量」或「用 QuotaDip 保存当前进度」。"
         )
+    n = len(desired_events(mode))
     return (
-        f"QuotaDip Autopilot · {mode.title()} 已安装。\n"
-        f"重启 Codex，在 Settings → Hooks 查看并按需信任 {len(desired_events(mode))} 个事件。\n"
+        f"QuotaDip Autopilot · {mode.title()} installed / 已安装。\n"
+        f"Restart Codex, review {n} hooks in Settings → Hooks, complete a project turn and run python3 quotadip.py doctor.\n"
+        "Large idle submissions can pause. Use menu 7 to retrieve a recovery code.\n"
+        f"重启 Codex，在 Settings → Hooks 查看并按需信任 {n} 个事件。\n"
         "长间隔、大输入时会自动暂停。管理菜单选 7 可找回恢复口令。\n"
         "授权后在项目中正常对话一次，打开「管理 QuotaDip」选 5 或运行 python3 quotadip.py doctor。"
     )
@@ -1232,7 +1395,7 @@ def main(argv=None):
         "action",
         nargs="?",
         default="install",
-        help="默认安装基础版。protect 开启 Smart，pro 开启进阶保护，off 关闭保护，report 生成本地报告。",
+        help="Install Core by default. Use protect for Smart, pro for Pro, off for Core. / 默认安装基础版。protect 开启 Smart，pro 开启进阶保护，off 关闭保护，report 生成本地报告。",
         choices=[
             "pauses",
             "protect",
@@ -1262,10 +1425,10 @@ def main(argv=None):
     parser.add_argument("--yes", action="store_true")
     opts = parser.parse_args(argv)
     if sys.version_info < (3, 9):
-        parser.error("请使用 Python 3.9 或更新版本")
+        parser.error("Python 3.9+ required. / 请使用 Python 3.9 或更新版本")
     if opts.action in ("protect", "pro", "off"):
         if opts.mode:
-            parser.error("请选择一个模式")
+            parser.error("Pick one mode. / 请选择一个模式")
         opts.mode = {"protect": "smart", "pro": "pro", "off": "basic"}[opts.action]
         opts.action = "mode"
     if opts.days < 1:
@@ -1345,7 +1508,14 @@ def main(argv=None):
         return 0
     if opts.action == "remove":
         detach(home)
-        print("已卸载。重启 Codex 后生效，已保留本地数据", base)
+        if cached(home):
+            raise RuntimeError("Uninstall incomplete / 卸载未完成")
+        guard.write(base / "removed.json", dict(removed=True))
+        clean_releases(base, None)
+        print(
+            "Uninstalled. Restart Codex. Local data retained. / 已卸载。重启 Codex 后生效，已保留本地数据",
+            base,
+        )
         return 0
     settings = base / "settings.json"
     cfg = guard.settings(base)
@@ -1370,10 +1540,13 @@ def main(argv=None):
         )
         mode = opts.mode or (cfg["mode"] if settings.is_file() and active else "basic")
         if mode != "basic" and os.name == "nt":
-            parser.error("自动保护需要 macOS 或 Linux 和 Python 3.9+")
+            parser.error(
+                "Automatic protection needs macOS or Linux. / 自动保护需要 macOS 或 Linux 和 Python 3.9+"
+            )
         if settings.is_symlink() or (base / "configured").is_symlink():
             parser.error("Refusing symlink settings")
         changed = install_checked(home, base, mode)
+        (base / "removed.json").unlink(missing_ok=True)
         if (
             changed
             or cfg.get("mode") != mode
@@ -1390,17 +1563,21 @@ def main(argv=None):
             ok, _, detail = check_skills(home)
             if not ok:
                 print(
-                    "已写入 Core 文件。"
+                    "Core files written. Restart and run doctor. / 已写入 Core 文件。"
                     + detail
                     + "，重启 Codex 后在管理菜单选 5 复查。"
                 )
                 return 1
         print(welcome(mode))
         if mode == "basic":
-            print("若新对话中未找到 QuotaDip，请重启 Codex。")
+            print(
+                "Restart Codex if the skills are missing. / 若新对话中未找到 QuotaDip，请重启 Codex。"
+            )
         return 0
     if CORE not in cached(home):
-        print("尚未安装。运行 python3 quotadip.py")
+        print(
+            "Not installed. Run python3 quotadip.py. / 尚未安装。运行 python3 quotadip.py"
+        )
     elif not settings.exists() or cfg["mode"] == "basic":
         print(welcome("basic"))
     else:

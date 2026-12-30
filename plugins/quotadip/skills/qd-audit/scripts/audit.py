@@ -216,7 +216,7 @@ def main():
     if args.html:
         if result["agents"]:
             print(
-                "本地会话 %d · 未缓存输入 %s tokens"
+                "本地会话 / Sessions %d · 未缓存输入 / Uncached %s tokens"
                 % (
                     len(result["agents"]),
                     format(sum(a["uncached"] for a in result["agents"]), ","),
@@ -224,7 +224,7 @@ def main():
             )
         else:
             print(
-                "这个时间段还没有可用记录。完成一次 Codex 对话后再生成报告，或扩大时间范围。"
+                "No usage yet. Complete a turn or widen the date range. / 这个时间段还没有可用记录。完成一次 Codex 对话后再生成报告，或扩大时间范围。"
             )
         dashboard(result, args.html, start, end, args.gap)
     elif args.json:
